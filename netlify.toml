@@ -1,0 +1,14 @@
+[build]
+  publish = "."
+  command = "echo 'Site estatico, sem build'"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+
+[[headers]]
+  for = "/renderer.html"
+  [headers.values]
+    Cache-Control = "no-cache"

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Renderer — Painel Nuvem vMix</title>
+<!-- Link para o vMix: Add Input > Web Browser, URL desta página, 1920x1080, Transparent ligado. -->
+<!-- Mídia principal: SOMENTE imagem (<img>). Vídeo só como BG, em loop e mudo. Sem áudio. -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: transparent; }
+  body { font-family: 'Segoe UI', Tahoma, sans-serif; }
+  #bg-layer { position: absolute; inset: 0; z-index: 1; }
+  #bg-layer img, #bg-layer video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #bg-video { display: none; }
+  #media-layer { position: absolute; inset: 0; z-index: 2; display: flex; justify-content: center; align-items: center; pointer-events: none; }
+  #main-img { display: none; border: 5px solid #fff; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,0.8); object-fit: contain; background: #000; max-width: 90vw; max-height: 90vh; }
+  #gc-layer { position: absolute; inset: 0; z-index: 100; opacity: 0; transition: opacity 0.5s ease-in-out; pointer-events: none; }
+  #gc-layer.active { opacity: 1; }
+  #gc-img { width: 100%; height: 100%; object-fit: contain; }
+  .gc-text-base { position: absolute; font-weight: 800; color: #fff; text-transform: uppercase; letter-spacing: 1px; white-space: nowrap; -webkit-text-stroke: 1.5px #000; text-shadow: 3px 3px 6px rgba(0,0,0,0.8); }
+  #gc-number { left: 3.5%; width: 5.5%; text-align: center; }
+  #waiting { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 200; font-size: 13px; color: rgba(255,255,255,0.85); background: rgba(0,0,0,0.45); padding: 6px 12px; border-radius: 20px; pointer-events: none; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+</head>
+<body>
+  <div id="bg-layer">
+    <img id="bg-img" alt="" style="display:none">
+    <video id="bg-video" muted loop autoplay playsinline style="display:none"></video>
+  </div>
+  <div id="media-layer"><img id="main-img" alt=""></div>
+  <div id="gc-layer">
+    <img id="gc-img" src="" alt="">
+    <div id="gc-number" class="gc-text-base"></div>
+    <div id="gc-name" class="gc-text-base"></div>
+  </div>
+  <div id="waiting">Aguardando operador…</div>
+<script>
+(function () {
+  var cfg = window.PAINEL_CONFIG || {};
+  var params = new URLSearchParams(location.search);
+  var session = params.get('sessao') || params.get('session') || cfg.DEFAULT_SESSION || 'estudio1';
+  var supabaseClient = null;
+  var demoChannel = null;
+  var supabaseKey = (cfg.SUPABASE_PUBLISHABLE_KEY && cfg.SUPABASE_PUBLISHABLE_KEY !== 'COLE_AQUI') ? cfg.SUPABASE_PUBLISHABLE_KEY : cfg.SUPABASE_ANON_KEY;
+  var isDemo = !cfg.SUPABASE_URL || cfg.SUPABASE_URL === 'COLE_AQUI' || !supabaseKey || supabaseKey === 'COLE_AQUI';
+  var waitingEl = document.getElementById('waiting');
+  var mainImg = document.getElementById('main-img');
+  var bgImg = document.getElementById('bg-img');
+  var bgVideo = document.getElementById('bg-video');
+  var gcLayer = document.getElementById('gc-layer');
+  var gcImg = document.getElementById('gc-img');
+  var gcNumber = document.getElementById('gc-number');
+  var gcName = document.getElementById('gc-name');
+  var currentScale = 1;
+  var hasContent = false;
+
+  function setWaiting(show) { waitingEl.style.display = show ? 'block' : 'none'; }
+  function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  function applySize() {
+    if (!mainImg.naturalWidth || !mainImg.naturalHeight) return;
+    var maxW = window.innerWidth * 0.9, maxH = window.innerHeight * 0.9;
+    var ratio = mainImg.naturalWidth / mainImg.naturalHeight, screenRatio = maxW / maxH;
+    var w, h;
+    if (ratio > screenRatio) { w = maxW; h = maxW / ratio; } else { h = maxH; w = maxH * ratio; }
+    mainImg.style.width = Math.round(w * currentScale) + 'px';
+    mainImg.style.height = Math.round(h * currentScale) + 'px';
+  }
+  window.addEventListener('resize', applySize);
+
+  function applyBg(state) {
+    if (state && state.bg_url) {
+      hasContent = true;
+      if (state.bg_is_video) {
+        bgImg.style.display = 'none'; bgImg.removeAttribute('src');
+        bgVideo.style.display = 'block';
+        if (bgVideo.getAttribute('src') !== state.bg_url) { bgVideo.src = state.bg_url; bgVideo.load(); }
+        var p = bgVideo.play(); if (p && p.catch) p.catch(function () {});
+      } else {
+        bgVideo.style.display = 'none'; bgVideo.pause(); bgVideo.removeAttribute('src');
+        bgImg.style.display = 'block'; bgImg.src = state.bg_url;
+      }
+    } else {
+      bgImg.style.display = 'none'; bgImg.removeAttribute('src');
+      bgVideo.style.display = 'none'; bgVideo.pause(); bgVideo.removeAttribute('src');
+    }
+  }
+
+  function applyGc(state) {
+    var num = (state && state.numero) || '';
+    var name = (state && state.nome) || '';
+    var arte = (state && state.gc_arte_url) || '';
+    if (arte) gcImg.src = arte; else gcImg.removeAttribute('src');
+    var posX = Number((state && state.gc_pos_x) != null ? state.gc_pos_x : 13.5);
+    var posY = Number((state && state.gc_pos_y) != null ? state.gc_pos_y : 7.5);
+    var size = Number((state && state.gc_size) != null ? state.gc_size : 4.8);
+    var align = (state && state.gc_align) || 'left';
+    var layout = (state && state.gc_layout) || 'separated';
+    if (layout === 'separated') { gcNumber.textContent = num; gcName.textContent = name; }
+    else { gcNumber.textContent = ''; gcName.textContent = (num ? num + ' ' : '') + name; }
+    gcNumber.style.left = Math.max(0, posX - 10) + '%';
+    gcNumber.style.bottom = posY + '%';
+    gcNumber.style.fontSize = size + 'vh';
+    gcName.style.left = posX + '%';
+    gcName.style.bottom = posY + '%';
+    gcName.style.width = (98 - posX) + 'vw';
+    gcName.style.textAlign = align;
+    gcName.style.fontSize = size + 'vh';
+    if (state && state.gc_ativo && name) gcLayer.classList.add('active'); else gcLayer.classList.remove('active');
+  }
+
+  function applyState(state) {
+    if (!state) state = {};
+    currentScale = Number(state.escala) || 1;
+    applyBg(state);
+    if (state.midia_url) {
+      hasContent = true;
+      mainImg.style.display = 'block';
+      if (mainImg.getAttribute('src') !== state.midia_url) mainImg.src = state.midia_url;
+      applySize();
+    } else {
+      mainImg.style.display = 'none'; mainImg.removeAttribute('src');
+    }
+    applyGc(state);
+    setWaiting(!hasContent && !state.bg_url && !state.midia_url);
+    if (hasContent || state.midia_url || state.bg_url) setWaiting(false);
+  }
+
+  mainImg.addEventListener('load', applySize);
+  mainImg.addEventListener('error', function () { mainImg.style.display = 'none'; });
+
+  function loadDemoState() {
+    try {
+      var raw = localStorage.getItem('painel_nuvem_ao_vivo_' + session);
+      applyState(raw ? JSON.parse(raw) : {});
+    } catch (e) { applyState({}); }
+  }
+
+  async function loadCloudState() {
+    try {
+      var res = await supabaseClient.from('ao_vivo').select('*').eq('sessao', session).maybeSingle();
+      if (res.data) applyState(res.data); else applyState({});
+    } catch (e) { setWaiting(true); }
+  }
+
+  function startDemo() {
+    setWaiting(true);
+    loadDemoState();
+    try {
+      demoChannel = new BroadcastChannel('painel_nuvem_live_' + session);
+      demoChannel.onmessage = function (ev) { if (ev.data) applyState(ev.data); };
+    } catch (e) {}
+    window.addEventListener('storage', function (ev) {
+      if (ev.key === 'painel_nuvem_ao_vivo_' + session) loadDemoState();
+    });
+  }
+
+  function startCloud() {
+    loadCloudState();
+    var channel = supabaseClient.channel('live:' + session);
+    channel.on('broadcast', { event: 'live' }, function (payload) { if (payload.payload) applyState(payload.payload); });
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'ao_vivo', filter: 'sessao=eq.' + session }, function () { loadCloudState(); });
+    channel.subscribe(function (status) { if (status === 'SUBSCRIBED') setWaiting(false); });
+  }
+
+  if (isDemo) { startDemo(); }
+  else if (window.supabase) {
+    supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, supabaseKey);
+    startCloud();
+  } else { startDemo(); }
+})();
+</script>
+</body>
+</html>
