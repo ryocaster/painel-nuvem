@@ -14,7 +14,8 @@
   #bg-layer img, #bg-layer video { width: 100%; height: 100%; object-fit: cover; display: block; }
   #bg-video { display: none; }
   #media-layer { position: absolute; inset: 0; z-index: 2; display: flex; justify-content: center; align-items: center; pointer-events: none; }
-  #main-img { display: none; border: 5px solid #fff; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,0.8); object-fit: contain; background: #000; max-width: 90vw; max-height: 90vh; }
+  #main-img { display: none; border: 5px solid #fff; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,0.8); object-fit: contain; background: #000; max-width: 90vw; max-height: 90vh; opacity: 0; transition: opacity 0.35s ease; }
+  #main-img.visible { opacity: 1; }
   #gc-layer { position: absolute; inset: 0; z-index: 100; opacity: 0; transition: opacity 0.5s ease-in-out; pointer-events: none; }
   #gc-layer.active { opacity: 1; }
   #gc-img { width: 100%; height: 100%; object-fit: contain; }
@@ -56,6 +57,8 @@
   var gcName = document.getElementById('gc-name');
   var currentScale = 1;
   var hasContent = false;
+  var fadeTimer = null;
+  var shownUrl = '';
 
   function setWaiting(show) { waitingEl.style.display = show ? 'block' : 'none'; }
   function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -118,11 +121,32 @@
     applyBg(state);
     if (state.midia_url) {
       hasContent = true;
-      mainImg.style.display = 'block';
-      if (mainImg.getAttribute('src') !== state.midia_url) mainImg.src = state.midia_url;
-      applySize();
+      if (shownUrl === state.midia_url) {
+        mainImg.style.display = 'block';
+        mainImg.classList.add('visible');
+        applySize();
+      } else {
+        // Fade out da foto antiga, troca o src, fade in da nova.
+        // Sem isso a troca era um corte seco.
+        mainImg.classList.remove('visible');
+        if (fadeTimer) clearTimeout(fadeTimer);
+        fadeTimer = setTimeout(function () {
+          shownUrl = state.midia_url;
+          mainImg.style.display = 'block';
+          mainImg.src = state.midia_url;
+          applySize();
+          // Força o navegador a aplicar o display antes do fade in
+          requestAnimationFrame(function () { mainImg.classList.add('visible'); });
+        }, mainImg.style.display === 'block' ? 350 : 0);
+      }
     } else {
-      mainImg.style.display = 'none'; mainImg.removeAttribute('src');
+      // Fade out e só depois esconde, para o "out" não ser um corte.
+      shownUrl = '';
+      mainImg.classList.remove('visible');
+      if (fadeTimer) clearTimeout(fadeTimer);
+      fadeTimer = setTimeout(function () {
+        mainImg.style.display = 'none'; mainImg.removeAttribute('src');
+      }, 350);
     }
     applyGc(state);
     setWaiting(!hasContent && !state.bg_url && !state.midia_url);
@@ -130,7 +154,7 @@
   }
 
   mainImg.addEventListener('load', applySize);
-  mainImg.addEventListener('error', function () { mainImg.style.display = 'none'; });
+  mainImg.addEventListener('error', function () { mainImg.classList.remove('visible'); shownUrl = ''; mainImg.style.display = 'none'; });
 
   function loadDemoState() {
     try {
